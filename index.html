@@ -3,10 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
-<title>合作团队管理系统 · 移动修复版</title>
+<title>合作团队管理系统 · 认证版</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  /* 自定义滚动条 & 移动端点击高亮去除 */
   ::-webkit-scrollbar { width: 6px; height:6px;}
   ::-webkit-scrollbar-thumb { background: rgba(100,100,100,0.3); border-radius:3px;}
   ::-webkit-scrollbar-track { background: transparent; }
@@ -16,7 +15,21 @@
 </head>
 <body class="bg-gray-100 font-sans antialiased">
 
-<div class="flex h-screen overflow-hidden">
+<!-- 登录弹窗 (默认显示) -->
+<div id="loginModal" class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+  <div class="bg-white w-full max-w-md p-6 rounded shadow">
+    <h2 class="text-2xl font-bold mb-6 text-center">管理员登录</h2>
+    <div class="space-y-4">
+      <input type="text" id="loginUsername" placeholder="用户名" class="border border-gray-300 rounded px-4 py-3 w-full text-base">
+      <input type="password" id="loginPassword" placeholder="密码" class="border border-gray-300 rounded px-4 py-3 w-full text-base">
+      <button id="loginBtn" class="w-full px-5 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">登 录</button>
+      <p id="loginError" class="text-red-600 text-sm text-center hidden"></p>
+    </div>
+  </div>
+</div>
+
+<!-- 主界面 (初始隐藏) -->
+<div id="app" class="flex h-screen overflow-hidden hidden">
 
   <!-- PC侧边栏 -->
   <aside id="sidebar" class="hidden md:flex bg-gray-900 text-white w-64 flex-col transition-all duration-300">
@@ -26,7 +39,7 @@
     </div>
     <nav class="flex-1 p-4 space-y-2 overflow-auto">
       <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📊 合作团队资源库</a>
-      <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📁 项目进度管理系统</a>
+      <a href="https://dw.project.goaoxor.com" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📁 项目进度管理系统</a>
     </nav>
   </aside>
 
@@ -47,7 +60,6 @@
 
   <!-- 主内容区 -->
   <div class="flex-1 flex flex-col overflow-hidden">
-
     <!-- 顶部操作栏 -->
     <header class="bg-white shadow p-3 md:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sticky top-0 z-20">
         <div class="flex items-center gap-2 w-full sm:w-auto">
@@ -56,7 +68,7 @@
         </div>
         <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto items-stretch sm:items-center">
             <div class="relative w-full sm:w-64">
-                <input type="text" id="searchInput" placeholder="搜索团队..." class="border border-gray-300 rounded px-4 py-3 w-full text-base focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                <input type="text" id="searchInput" placeholder="搜索团队..." class="border border-gray-300 rounded px-4 py-3 w-full text-base focus:outline-none focus:ring-2 focus:ring-blue-500">
                 <div id="searchResults" class="absolute top-full left-0 right-0 bg-white border border-gray-300 rounded shadow-lg z-10 hidden max-h-60 overflow-y-auto text-base"></div>
             </div>
             <button id="addTeamBtn" class="px-5 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">+ 新增团队</button>
@@ -65,7 +77,6 @@
 
     <!-- 内容区域 -->
     <section class="flex-1 overflow-auto p-3 md:p-4">
-        <!-- PC表格 -->
         <div class="hidden md:block bg-white rounded shadow overflow-x-auto">
             <table class="w-full text-left min-w-[600px]">
                 <thead class="bg-gray-200 text-sm">
@@ -74,7 +85,6 @@
                 <tbody id="teamTable"></tbody>
             </table>
         </div>
-        <!-- 移动端卡片 -->
         <div class="md:hidden flex flex-col gap-4" id="teamCardList"></div>
     </section>
   </div>
@@ -120,22 +130,149 @@
 </div>
 
 <script>
-// 安全读取 localStorage，避免 JSON.parse(null) 报错
-let teams = JSON.parse(localStorage.getItem("teams") || "[]");
-let editingIndex = -1;
-let detailIndex = -1;
+// ================== 配置 ==================
+const API_BASE = 'https://team-site.yonglamlongway.workers.dev'; // 替换为你的Worker地址
+
+// ================== 全局变量 ==================
+let teams = [];
+let currentEditId = null;      // 正在编辑的团队ID
 let searchTimeout = null;
+let authToken = localStorage.getItem('token'); // 从存储读取token
 
-function saveToStorage(){ localStorage.setItem("teams", JSON.stringify(teams)); }
+// ================== 辅助函数 ==================
+function escapeHtml(text) {
+    if (text === null || text === undefined) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
 
-function render(searchQuery = ''){
-    const table = document.getElementById("teamTable");
-    const cardList = document.getElementById("teamCardList");
-    
+// 带认证的fetch
+async function authFetch(url, options = {}) {
+    if (!authToken) {
+        showLogin(); // 跳转登录
+        throw new Error('未登录');
+    }
+    const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${authToken}`,
+        ...options.headers,
+    };
+    const res = await fetch(url, { ...options, headers });
+    if (res.status === 401) {
+        // token无效或过期
+        localStorage.removeItem('token');
+        authToken = null;
+        showLogin();
+        throw new Error('登录已过期，请重新登录');
+    }
+    return res;
+}
+
+// ================== 登录逻辑 ==================
+function showLogin() {
+    document.getElementById('loginModal').classList.remove('hidden');
+    document.getElementById('app').classList.add('hidden');
+}
+function hideLogin() {
+    document.getElementById('loginModal').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+}
+
+document.getElementById('loginBtn').addEventListener('click', async () => {
+    const username = document.getElementById('loginUsername').value.trim();
+    const password = document.getElementById('loginPassword').value.trim();
+    const errorEl = document.getElementById('loginError');
+
+    if (!username || !password) {
+        errorEl.textContent = '请输入用户名和密码';
+        errorEl.classList.remove('hidden');
+        return;
+    }
+
+    try {
+        const res = await fetch(`${API_BASE}/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '登录失败');
+
+        authToken = data.token;
+        localStorage.setItem('token', authToken);
+        hideLogin();
+        fetchTeams(); // 登录后加载数据
+    } catch (err) {
+        errorEl.textContent = err.message;
+        errorEl.classList.remove('hidden');
+    }
+});
+
+// ================== API 调用 ==================
+async function fetchTeams() {
+    try {
+        const res = await authFetch(`${API_BASE}/teams`);
+        if (!res.ok) {
+            // 尝试解析错误信息
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `请求失败 (${res.status})`);
+        }
+        const data = await res.json();
+        // 确保 data 是数组，如果不是则置空
+        teams = Array.isArray(data) ? data : [];
+        render(document.getElementById('searchInput').value);
+    } catch (err) {
+        console.error('加载失败', err);
+        teams = []; // 清空数据
+        render(''); // 重新渲染（显示空状态）
+        alert('加载失败：' + err.message);
+    }
+}
+
+async function createTeam(team) {
+    const res = await authFetch(`${API_BASE}/teams`, {
+        method: 'POST',
+        body: JSON.stringify(team)
+    });
+    if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || '创建失败');
+    }
+    await fetchTeams();
+}
+
+async function updateTeam(id, team) {
+    const res = await authFetch(`${API_BASE}/teams/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(team)
+    });
+    if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || '更新失败');
+    }
+    await fetchTeams();
+}
+
+async function deleteTeam(id) {
+    if (!confirm('确定要删除这个团队吗？')) return;
+    const res = await authFetch(`${API_BASE}/teams/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || '删除失败');
+    }
+    await fetchTeams();
+}
+
+// ================== 渲染 ==================
+function render(searchQuery = '') {
+    const table = document.getElementById('teamTable');
+    const cardList = document.getElementById('teamCardList');
+
     let filteredTeams = teams;
     if (searchQuery.trim() !== '') {
         const query = searchQuery.toLowerCase();
-        filteredTeams = teams.filter(team => 
+        filteredTeams = teams.filter(team =>
             (team.name && team.name.toLowerCase().includes(query)) ||
             (team.contactName && team.contactName.toLowerCase().includes(query)) ||
             (team.service && team.service.toLowerCase().includes(query)) ||
@@ -144,217 +281,296 @@ function render(searchQuery = ''){
             (team.remark && team.remark.toLowerCase().includes(query))
         );
     }
-    
-    if(filteredTeams.length === 0){
+
+    if (filteredTeams.length === 0) {
         const emptyMsg = searchQuery.trim() ? `没有找到匹配"${escapeHtml(searchQuery)}"的团队` : '暂无团队数据';
         const addButton = `<button id="addTeamEmptyBtn" class="px-5 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">+ 新增团队</button>`;
         table.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-gray-500">${emptyMsg}</td></tr>`;
         cardList.innerHTML = `<div class="bg-white p-6 rounded shadow text-center"><p class="text-gray-500 mb-4">${emptyMsg}</p>${addButton}</div>`;
         return;
     }
-    
-    table.innerHTML = "";
-    cardList.innerHTML = "";
-    
-    filteredTeams.forEach((t, index)=>{
-        const originalIndex = teams.findIndex(team => team === t);
-        let statusColor = t.status==="可接单"?"text-green-600":t.status==="忙碌中"?"text-yellow-600":"text-gray-500";
-        
-        // PC表格
-        table.innerHTML += `<tr class="border-t text-sm"><td class="p-3 font-semibold">${escapeHtml(t.name)}</td><td class="p-3 ${statusColor}">${escapeHtml(t.status)}</td><td class="p-3">¥${escapeHtml(t.totalAmount)}</td><td class="p-3">${escapeHtml(t.clientCount)}</td><td class="p-3 space-x-2"><button class="detail-btn text-blue-600 hover:underline" data-index="${originalIndex}">详情</button><button class="edit-btn text-green-600 hover:underline" data-index="${originalIndex}">编辑</button><button class="delete-btn text-red-600 hover:underline" data-index="${originalIndex}">删除</button></td></tr>`;
-        
-        // 移动卡片
-        cardList.innerHTML += `<div class="bg-white p-4 rounded shadow flex flex-col space-y-3"><div class="flex justify-between items-center"><h3 class="font-semibold text-lg">${escapeHtml(t.name)}</h3><span class="${statusColor} text-base px-2 py-1 rounded-full bg-gray-100">${escapeHtml(t.status)}</span></div><div class="text-base text-gray-700 grid grid-cols-2 gap-2"><div><span class="text-gray-500">联系人:</span> ${escapeHtml(t.contactName || '未设置')}</div><div><span class="text-gray-500">服务:</span> ${escapeHtml(t.service || '未设置')}</div><div><span class="text-gray-500">合作次数:</span> ${escapeHtml(t.clientCount)}</div><div><span class="text-gray-500">总金额:</span> ¥${escapeHtml(t.totalAmount)}</div></div><div class="flex gap-2 mt-1"><button class="detail-btn bg-blue-50 text-blue-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">详情</button><button class="edit-btn bg-green-50 text-green-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">编辑</button><button class="delete-btn bg-red-50 text-red-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">删除</button></div></div>`;
+
+    table.innerHTML = '';
+    cardList.innerHTML = '';
+
+    filteredTeams.forEach(team => {
+        const statusColor = team.status === '可接单' ? 'text-green-600' : team.status === '忙碌中' ? 'text-yellow-600' : 'text-gray-500';
+
+        table.innerHTML += `
+        <tr class="border-t text-sm">
+            <td class="p-3 font-semibold">${escapeHtml(team.name)}</td>
+            <td class="p-3 ${statusColor}">${escapeHtml(team.status)}</td>
+            <td class="p-3">¥${escapeHtml(team.totalAmount)}</td>
+            <td class="p-3">${escapeHtml(team.clientCount)}</td>
+            <td class="p-3 space-x-2">
+                <button class="detail-btn text-blue-600 hover:underline" data-id="${team.id}">详情</button>
+                <button class="edit-btn text-green-600 hover:underline" data-id="${team.id}">编辑</button>
+                <button class="delete-btn text-red-600 hover:underline" data-id="${team.id}">删除</button>
+            </td>
+        </tr>`;
+
+        cardList.innerHTML += `
+        <div class="bg-white p-4 rounded shadow flex flex-col space-y-3">
+            <div class="flex justify-between items-center">
+                <h3 class="font-semibold text-lg">${escapeHtml(team.name)}</h3>
+                <span class="${statusColor} text-base px-2 py-1 rounded-full bg-gray-100">${escapeHtml(team.status)}</span>
+            </div>
+            <div class="text-base text-gray-700 grid grid-cols-2 gap-2">
+                <div><span class="text-gray-500">联系人:</span> ${escapeHtml(team.contactName || '未设置')}</div>
+                <div><span class="text-gray-500">服务:</span> ${escapeHtml(team.service || '未设置')}</div>
+                <div><span class="text-gray-500">合作次数:</span> ${escapeHtml(team.clientCount)}</div>
+                <div><span class="text-gray-500">总金额:</span> ¥${escapeHtml(team.totalAmount)}</div>
+            </div>
+            <div class="flex gap-2 mt-1">
+                <button class="detail-btn bg-blue-50 text-blue-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-id="${team.id}">详情</button>
+                <button class="edit-btn bg-green-50 text-green-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-id="${team.id}">编辑</button>
+                <button class="delete-btn bg-red-50 text-red-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-id="${team.id}">删除</button>
+            </div>
+        </div>`;
     });
 }
 
-function escapeHtml(text) {
-    if (text === null || text === undefined) return '';
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+// ================== 弹窗逻辑 ==================
+function openModal(id = null) {
+    currentEditId = id;
+    document.getElementById('modalTitle').textContent = id ? '编辑团队档案' : '新增团队档案';
+
+    if (id) {
+        const team = teams.find(t => t.id === id);
+        if (team) {
+            document.getElementById('name').value = team.name || '';
+            document.getElementById('contactName').value = team.contactName || '';
+            document.getElementById('contact').value = team.contact || '';
+            document.getElementById('service').value = team.service || '';
+            document.getElementById('language').value = team.language || '';
+            document.getElementById('status').value = team.status || '可接单';
+            document.getElementById('clientCount').value = team.clientCount || '';
+            document.getElementById('totalAmount').value = team.totalAmount || '';
+            document.getElementById('profit').value = team.profit || '';
+            document.getElementById('contractLink').value = team.contractLink || '';
+            document.getElementById('remark').value = team.remark || '';
+        }
+    } else {
+        document.getElementById('name').value = '';
+        document.getElementById('contactName').value = '';
+        document.getElementById('contact').value = '';
+        document.getElementById('service').value = '';
+        document.getElementById('language').value = '';
+        document.getElementById('status').value = '可接单';
+        document.getElementById('clientCount').value = '';
+        document.getElementById('totalAmount').value = '';
+        document.getElementById('profit').value = '';
+        document.getElementById('contractLink').value = '';
+        document.getElementById('remark').value = '';
+    }
+
+    document.getElementById('teamModal').classList.remove('hidden');
 }
 
-function openModal(index){
-    editingIndex = index === null ? -1 : index;
-    document.getElementById("modalTitle").textContent = editingIndex === -1 ? "新增团队档案" : "编辑团队档案";
-    const t = editingIndex === -1 ? {} : teams[editingIndex];
-    document.getElementById("name").value = t.name || '';
-    document.getElementById("contactName").value = t.contactName || '';
-    document.getElementById("contact").value = t.contact || '';
-    document.getElementById("service").value = t.service || '';
-    document.getElementById("language").value = t.language || '';
-    document.getElementById("status").value = t.status || '可接单';
-    document.getElementById("clientCount").value = t.clientCount || '';
-    document.getElementById("totalAmount").value = t.totalAmount || '';
-    document.getElementById("profit").value = t.profit || '';
-    document.getElementById("contractLink").value = t.contractLink || '';
-    document.getElementById("remark").value = t.remark || '';
-    document.getElementById("teamModal").classList.remove("hidden");
+function closeModal() {
+    document.getElementById('teamModal').classList.add('hidden');
+    currentEditId = null;
 }
-function closeModal(){ document.getElementById("teamModal").classList.add("hidden"); editingIndex = -1; }
 
-function saveTeam(){
-    const name = document.getElementById("name").value.trim();
-    if(!name) { alert("团队名称不能为空！"); return; }
-    const team = {
-        name, contactName: document.getElementById("contactName").value.trim(),
-        contact: document.getElementById("contact").value.trim(),
-        service: document.getElementById("service").value.trim(),
-        language: document.getElementById("language").value.trim(),
-        status: document.getElementById("status").value,
-        clientCount: Math.max(0, parseInt(document.getElementById("clientCount").value) || 0),
-        totalAmount: Math.max(0, parseFloat(document.getElementById("totalAmount").value) || 0),
-        profit: Math.max(0, parseFloat(document.getElementById("profit").value) || 0),
-        contractLink: document.getElementById("contractLink").value.trim(),
-        remark: document.getElementById("remark").value.trim()
+async function saveTeam() {
+    const name = document.getElementById('name').value.trim();
+    if (!name) { alert('团队名称不能为空！'); return; }
+
+    const teamData = {
+        name,
+        contactName: document.getElementById('contactName').value.trim() || null,
+        contact: document.getElementById('contact').value.trim() || null,
+        service: document.getElementById('service').value.trim() || null,
+        language: document.getElementById('language').value.trim() || null,
+        status: document.getElementById('status').value,
+        clientCount: Math.max(0, parseInt(document.getElementById('clientCount').value) || 0),
+        totalAmount: Math.max(0, parseFloat(document.getElementById('totalAmount').value) || 0),
+        profit: Math.max(0, parseFloat(document.getElementById('profit').value) || 0),
+        contractLink: document.getElementById('contractLink').value.trim() || null,
+        remark: document.getElementById('remark').value.trim() || null
     };
-    if(editingIndex === -1) teams.push(team);
-    else teams[editingIndex] = team;
-    saveToStorage();
-    render(document.getElementById("searchInput").value);
-    closeModal();
-}
 
-function editTeam(index){ openModal(index); }
-function deleteTeam(index){ 
-    if(index === undefined || index < 0 || index >= teams.length) return;
-    if(confirm("确定要删除这个团队吗？")){
-        teams.splice(index,1); 
-        saveToStorage(); 
-        render(document.getElementById("searchInput").value); 
+    try {
+        if (currentEditId) {
+            await updateTeam(currentEditId, teamData);
+        } else {
+            await createTeam(teamData);
+        }
+        closeModal();
+    } catch (err) {
+        alert('保存失败：' + err.message);
     }
 }
 
-function viewDetail(index){
-    detailIndex = index;
-    const t = teams[index];
-    const detailContent = document.getElementById("detailContent");
+function viewDetail(id) {
+    const team = teams.find(t => t.id === id);
+    if (!team) return;
+
+    const detailContent = document.getElementById('detailContent');
     detailContent.innerHTML = '';
+
     const fields = [
-        {label:'团队名称',value:escapeHtml(t.name)},
-        {label:'联系人',value:escapeHtml(t.contactName||'未设置')},
-        {label:'联系方式',value:escapeHtml(t.contact||'未设置')},
-        {label:'服务类型',value:escapeHtml(t.service||'未设置')},
-        {label:'团队语言',value:escapeHtml(t.language||'未设置')},
-        {label:'可用状态',value:escapeHtml(t.status)},
-        {label:'合作次数',value:escapeHtml(t.clientCount)},
-        {label:'所有项目总金额',value:'¥'+escapeHtml(t.totalAmount)},
-        {label:'总生产利润',value:'¥'+escapeHtml(t.profit)},
-        {label:'合同文件',value:t.contractLink?`<a href="${escapeHtml(t.contractLink)}" target="_blank" class="text-blue-600 underline">查看合同</a>`:'无'},
-        {label:'备注',value:escapeHtml(t.remark||'无')}
+        { label: '团队名称', value: escapeHtml(team.name) },
+        { label: '联系人', value: escapeHtml(team.contactName || '未设置') },
+        { label: '联系方式', value: escapeHtml(team.contact || '未设置') },
+        { label: '服务类型', value: escapeHtml(team.service || '未设置') },
+        { label: '团队语言', value: escapeHtml(team.language || '未设置') },
+        { label: '可用状态', value: escapeHtml(team.status) },
+        { label: '合作次数', value: escapeHtml(team.clientCount) },
+        { label: '所有项目总金额', value: '¥' + escapeHtml(team.totalAmount) },
+        { label: '总生产利润', value: '¥' + escapeHtml(team.profit) },
+        { label: '合同文件', value: team.contractLink ? `<a href="${escapeHtml(team.contractLink)}" target="_blank" class="text-blue-600 underline">查看合同</a>` : '无' },
+        { label: '备注', value: escapeHtml(team.remark || '无') }
     ];
-    fields.forEach(f=>{ const p=document.createElement('p'); p.innerHTML=`<strong>${f.label}：</strong>${f.value}`; detailContent.appendChild(p); });
-    document.getElementById("detailModal").classList.remove("hidden");
+
+    fields.forEach(field => {
+        const p = document.createElement('p');
+        p.innerHTML = `<strong>${field.label}：</strong>${field.value}`;
+        detailContent.appendChild(p);
+    });
+
+    document.getElementById('detailModal').classList.remove('hidden');
 }
-function closeDetail(){ document.getElementById("detailModal").classList.add("hidden"); detailIndex = -1; }
 
-// 初始化渲染
-render();
+function closeDetail() {
+    document.getElementById('detailModal').classList.add('hidden');
+}
 
-// 侧边栏与抽屉事件 (略，保持原样)
-document.getElementById("toggleSidebar")?.addEventListener("click", ()=>{
-    const s=document.getElementById("sidebar");
-    if(s.classList.contains("w-64")){
-        s.classList.replace("w-64","w-16");
-        document.getElementById("toggleSidebar").innerHTML="&raquo;";
-        s.querySelectorAll('nav a').forEach(l=>l.style.opacity='0');
-    }else{
-        s.classList.replace("w-16","w-64");
-        document.getElementById("toggleSidebar").innerHTML="&laquo;";
-        s.querySelectorAll('nav a').forEach(l=>l.style.opacity='1');
-    }
-});
-
-const mobileDrawer=document.getElementById("mobileDrawer");
-document.getElementById("openDrawer")?.addEventListener("click",()=>mobileDrawer.classList.remove("-translate-x-full"));
-document.getElementById("closeDrawer")?.addEventListener("click",()=>mobileDrawer.classList.add("-translate-x-full"));
-document.getElementById("drawerBackdrop")?.addEventListener("click",()=>mobileDrawer.classList.add("-translate-x-full"));
-
-// ESC键关闭
-document.addEventListener('keydown', function(e) {
-    if(e.key === 'Escape') {
-        if(!document.getElementById("teamModal").classList.contains("hidden")) closeModal();
-        if(!document.getElementById("detailModal").classList.contains("hidden")) closeDetail();
-        if(!mobileDrawer.classList.contains("-translate-x-full")) mobileDrawer.classList.add("-translate-x-full");
-        document.getElementById("searchResults").classList.add("hidden");
-    }
-});
-
-// 点击弹窗外部关闭
-document.getElementById("teamModal")?.addEventListener("click", e => { if(e.target === e.currentTarget) closeModal(); });
-document.getElementById("detailModal")?.addEventListener("click", e => { if(e.target === e.currentTarget) closeDetail(); });
-
-// ========== 修复核心：事件委托（防止因文本节点报错） ==========
+// ================== 事件监听 ==================
 document.addEventListener('click', function(e) {
-    // 获取真实元素节点：如果目标是文本节点，取其父元素
-    const targetElement = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-    if (!targetElement) return;
+    const target = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    if (!target) return;
 
-    // 详情按钮
-    const detailBtn = targetElement.closest('.detail-btn');
+    const detailBtn = target.closest('.detail-btn');
     if (detailBtn) {
-        const index = detailBtn.getAttribute('data-index');
-        if (index !== null) viewDetail(parseInt(index));
+        const id = parseInt(detailBtn.getAttribute('data-id'));
+        if (!isNaN(id)) viewDetail(id);
         return;
     }
 
-    // 编辑按钮
-    const editBtn = targetElement.closest('.edit-btn');
+    const editBtn = target.closest('.edit-btn');
     if (editBtn) {
-        const index = editBtn.getAttribute('data-index');
-        if (index !== null) editTeam(parseInt(index));
+        const id = parseInt(editBtn.getAttribute('data-id'));
+        if (!isNaN(id)) openModal(id);
         return;
     }
 
-    // 删除按钮
-    const deleteBtn = targetElement.closest('.delete-btn');
+    const deleteBtn = target.closest('.delete-btn');
     if (deleteBtn) {
-        const index = deleteBtn.getAttribute('data-index');
-        if (index !== null) deleteTeam(parseInt(index));
+        const id = parseInt(deleteBtn.getAttribute('data-id'));
+        if (!isNaN(id)) deleteTeam(id);
         return;
     }
 });
 
-// 新增团队按钮
-document.getElementById('addTeamBtn')?.addEventListener('click', () => openModal(null));
-// 空状态按钮
-document.addEventListener('click', e => { if(e.target.id === 'addTeamEmptyBtn') openModal(null); });
+document.getElementById('addTeamBtn').addEventListener('click', () => openModal());
+document.addEventListener('click', e => {
+    if (e.target.id === 'addTeamEmptyBtn') openModal();
+});
+document.getElementById('cancelBtn').addEventListener('click', closeModal);
+document.getElementById('saveBtn').addEventListener('click', saveTeam);
+document.getElementById('closeDetailBtn').addEventListener('click', closeDetail);
 
-// 弹窗按钮
-document.getElementById('cancelBtn')?.addEventListener('click', closeModal);
-document.getElementById('saveBtn')?.addEventListener('click', saveTeam);
-document.getElementById('closeDetailBtn')?.addEventListener('click', closeDetail);
+document.getElementById('teamModal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeModal();
+});
+document.getElementById('detailModal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeDetail();
+});
 
-// 搜索功能
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+        if (!document.getElementById('teamModal').classList.contains('hidden')) closeModal();
+        if (!document.getElementById('detailModal').classList.contains('hidden')) closeDetail();
+        if (!document.getElementById('mobileDrawer').classList.contains('-translate-x-full')) {
+            document.getElementById('mobileDrawer').classList.add('-translate-x-full');
+        }
+        document.getElementById('searchResults').classList.add('hidden');
+    }
+});
+
+// 侧边栏折叠
+const sidebar = document.getElementById('sidebar');
+const toggleBtn = document.getElementById('toggleSidebar');
+if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+        if (sidebar.classList.contains('w-64')) {
+            sidebar.classList.replace('w-64', 'w-16');
+            toggleBtn.innerHTML = '&raquo;';
+            sidebar.querySelectorAll('nav a').forEach(link => link.style.opacity = '0');
+        } else {
+            sidebar.classList.replace('w-16', 'w-64');
+            toggleBtn.innerHTML = '&laquo;';
+            sidebar.querySelectorAll('nav a').forEach(link => link.style.opacity = '1');
+        }
+    });
+}
+
+// 移动端抽屉
+const mobileDrawer = document.getElementById('mobileDrawer');
+const openDrawer = document.getElementById('openDrawer');
+const closeDrawer = document.getElementById('closeDrawer');
+const drawerBackdrop = document.getElementById('drawerBackdrop');
+
+if (openDrawer) openDrawer.addEventListener('click', () => mobileDrawer.classList.remove('-translate-x-full'));
+if (closeDrawer) closeDrawer.addEventListener('click', () => mobileDrawer.classList.add('-translate-x-full'));
+if (drawerBackdrop) drawerBackdrop.addEventListener('click', () => mobileDrawer.classList.add('-translate-x-full'));
+
+// 搜索
 const searchInput = document.getElementById('searchInput');
 const searchResults = document.getElementById('searchResults');
-searchInput?.addEventListener('input', function() {
+
+searchInput.addEventListener('input', function() {
     const query = this.value.trim();
-    if(searchTimeout) clearTimeout(searchTimeout);
+    if (searchTimeout) clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => {
-        if(query === ''){ searchResults.classList.add('hidden'); render(''); }
-        else { render(query); showSearchSuggestions(query); }
+        if (query === '') {
+            searchResults.classList.add('hidden');
+            render('');
+        } else {
+            render(query);
+            showSearchSuggestions(query);
+        }
     }, 300);
 });
+
 document.addEventListener('click', e => {
-    if(!searchInput?.contains(e.target) && !searchResults?.contains(e.target)) searchResults?.classList.add('hidden');
+    if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
+        searchResults.classList.add('hidden');
+    }
 });
 
 function showSearchSuggestions(query) {
-    if(query.trim() === '' || !teams.length) { searchResults?.classList.add('hidden'); return; }
+    if (query.trim() === '' || teams.length === 0) {
+        searchResults.classList.add('hidden');
+        return;
+    }
     const lowerQuery = query.toLowerCase();
     const suggestions = [];
     teams.forEach(team => {
-        if(team.name?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.name, type:'团队名称'});
-        if(team.contactName?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.contactName, type:'联系人'});
-        if(team.service?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.service, type:'服务类型'});
+        if (team.name && team.name.toLowerCase().includes(lowerQuery)) {
+            suggestions.push({ text: team.name, type: '团队名称' });
+        }
+        if (team.contactName && team.contactName.toLowerCase().includes(lowerQuery)) {
+            suggestions.push({ text: team.contactName, type: '联系人' });
+        }
+        if (team.service && team.service.toLowerCase().includes(lowerQuery)) {
+            suggestions.push({ text: team.service, type: '服务类型' });
+        }
     });
-    const unique = suggestions.filter((s,i,a)=>i===a.findIndex(t=>t.text===s.text&&t.type===s.type)).slice(0,5);
-    if(!unique.length){ searchResults.classList.add('hidden'); return; }
-    searchResults.innerHTML = unique.map(s=>`<div class="p-4 hover:bg-gray-100 cursor-pointer border-b border-gray-100 text-base" data-suggestion="${escapeHtml(s.text)}"><div class="font-medium">${escapeHtml(s.text)}</div><div class="text-xs text-gray-500">${s.type}</div></div>`).join('');
+    const unique = suggestions.filter((s, i, a) => i === a.findIndex(t => t.text === s.text && t.type === s.type)).slice(0, 5);
+    if (unique.length === 0) {
+        searchResults.classList.add('hidden');
+        return;
+    }
+    searchResults.innerHTML = unique.map(s =>
+        `<div class="p-4 hover:bg-gray-100 cursor-pointer border-b border-gray-100 text-base" data-suggestion="${escapeHtml(s.text)}">
+            <div class="font-medium">${escapeHtml(s.text)}</div>
+            <div class="text-xs text-gray-500">${s.type}</div>
+        </div>`
+    ).join('');
     searchResults.querySelectorAll('[data-suggestion]').forEach(el => {
-        el.addEventListener('click', ()=>{
+        el.addEventListener('click', () => {
             searchInput.value = el.getAttribute('data-suggestion');
             render(el.getAttribute('data-suggestion'));
             searchResults.classList.add('hidden');
@@ -363,15 +579,12 @@ function showSearchSuggestions(query) {
     searchResults.classList.remove('hidden');
 }
 
-// 初始化示例数据
-if (teams.length === 0) {
-    teams = [
-        {name:"前端开发团队",contactName:"张三",contact:"13800138001",service:"前端开发",language:"中文",status:"可接单",clientCount:5,totalAmount:50000,profit:40000,contractLink:"https://example.com/contract1.pdf",remark:"专业前端开发，React技术栈"},
-        {name:"后端服务团队",contactName:"李四",contact:"13800138002",service:"后端开发",language:"英文",status:"忙碌中",clientCount:8,totalAmount:80000,profit:65000,contractLink:"https://example.com/contract2.pdf",remark:"Java/Spring Cloud微服务"},
-        {name:"UI设计团队",contactName:"王五",contact:"13800138003",service:"UI设计",language:"中文",status:"可接单",clientCount:3,totalAmount:30000,profit:25000,contractLink:"",remark:"移动端和Web端UI设计"}
-    ];
-    saveToStorage();
-    render();
+// 初始化：检查token，决定显示登录还是主界面
+if (authToken) {
+    hideLogin();
+    fetchTeams();
+} else {
+    showLogin();
 }
 </script>
 </body>
