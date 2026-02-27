@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+<title>合作团队管理系统 · 移动修复版</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  /* 自定义滚动条 & 移动端点击高亮去除 */
+  ::-webkit-scrollbar { width: 6px; height:6px;}
+  ::-webkit-scrollbar-thumb { background: rgba(100,100,100,0.3); border-radius:3px;}
+  ::-webkit-scrollbar-track { background: transparent; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  .min-touch-target { min-height: 44px; min-width: 44px; }
+</style>
+</head>
+<body class="bg-gray-100 font-sans antialiased">
+
+<div class="flex h-screen overflow-hidden">
+
+  <!-- PC侧边栏 -->
+  <aside id="sidebar" class="hidden md:flex bg-gray-900 text-white w-64 flex-col transition-all duration-300">
+    <div class="flex items-center justify-between p-4 border-b border-gray-700 min-touch-target">
+      <span class="font-bold text-lg">系统菜单</span>
+      <button id="toggleSidebar" class="text-gray-400 hover:text-white p-2">&laquo;</button>
+    </div>
+    <nav class="flex-1 p-4 space-y-2 overflow-auto">
+      <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📊 合作团队资源库</a>
+      <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📁 项目进度管理系统</a>
+    </nav>
+  </aside>
+
+  <!-- 移动端抽屉 -->
+  <div id="mobileDrawer" class="fixed inset-0 z-40 md:hidden transform -translate-x-full transition-transform duration-300">
+    <div class="bg-gray-900 w-64 h-full text-white flex flex-col">
+      <div class="flex items-center justify-between p-4 border-b border-gray-700 min-touch-target">
+        <span class="font-bold text-lg">系统菜单</span>
+        <button id="closeDrawer" class="text-gray-400 hover:text-white p-2 text-2xl">&times;</button>
+      </div>
+      <nav class="flex-1 p-4 space-y-2 overflow-auto">
+        <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📊 合作团队资源库</a>
+        <a href="#" class="block px-4 py-3 hover:bg-gray-800 rounded text-base">📁 项目进度管理系统</a>
+      </nav>
+    </div>
+    <div id="drawerBackdrop" class="absolute inset-0 bg-black bg-opacity-50"></div>
+  </div>
+
+  <!-- 主内容区 -->
+  <div class="flex-1 flex flex-col overflow-hidden">
+
+    <!-- 顶部操作栏 -->
+    <header class="bg-white shadow p-3 md:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sticky top-0 z-20">
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <button id="openDrawer" class="md:hidden p-3 bg-gray-200 rounded hover:bg-gray-300 text-xl min-touch-target">&equiv;</button>
+          <h1 class="text-xl md:text-2xl font-bold truncate">合作团队资源库</h1>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto items-stretch sm:items-center">
+            <div class="relative w-full sm:w-64">
+                <input type="text" id="searchInput" placeholder="搜索团队..." class="border border-gray-300 rounded px-4 py-3 w-full text-base focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                <div id="searchResults" class="absolute top-full left-0 right-0 bg-white border border-gray-300 rounded shadow-lg z-10 hidden max-h-60 overflow-y-auto text-base"></div>
+            </div>
+            <button id="addTeamBtn" class="px-5 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">+ 新增团队</button>
+        </div>
+    </header>
+
+    <!-- 内容区域 -->
+    <section class="flex-1 overflow-auto p-3 md:p-4">
+        <!-- PC表格 -->
+        <div class="hidden md:block bg-white rounded shadow overflow-x-auto">
+            <table class="w-full text-left min-w-[600px]">
+                <thead class="bg-gray-200 text-sm">
+                    <tr><th class="p-3">团队名称</th><th class="p-3">状态</th><th class="p-3">总金额</th><th class="p-3">合作次数</th><th class="p-3">操作</th></tr>
+                </thead>
+                <tbody id="teamTable"></tbody>
+            </table>
+        </div>
+        <!-- 移动端卡片 -->
+        <div class="md:hidden flex flex-col gap-4" id="teamCardList"></div>
+    </section>
+  </div>
+</div>
+
+<!-- 弹窗: 新增/编辑团队 -->
+<div id="teamModal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 overflow-auto p-3">
+<div class="bg-white w-full max-w-3xl p-5 md:p-6 rounded shadow max-h-[90vh] flex flex-col">
+  <h2 id="modalTitle" class="text-xl font-bold mb-4">新增团队档案</h2>
+  <div class="flex-1 overflow-auto pr-1">
+      <div class="grid md:grid-cols-2 gap-4">
+        <input id="name" placeholder="团队名称 *" class="border p-3 rounded w-full text-base">
+        <input id="contactName" placeholder="联系人姓名" class="border p-3 rounded w-full text-base">
+        <input id="contact" placeholder="联系方式" class="border p-3 rounded w-full text-base">
+        <input id="service" placeholder="服务类型" class="border p-3 rounded w-full text-base">
+        <input id="language" placeholder="团队语言" class="border p-3 rounded w-full text-base">
+        <select id="status" class="border p-3 rounded w-full text-base bg-white">
+            <option value="可接单">可接单</option><option value="忙碌中">忙碌中</option><option value="暂停合作">暂停合作</option>
+        </select>
+        <input id="clientCount" type="number" placeholder="合作次数" class="border p-3 rounded w-full text-base">
+        <input id="totalAmount" type="number" placeholder="所有项目总金额" class="border p-3 rounded w-full text-base">
+        <input id="profit" type="number" placeholder="总生产利润" class="border p-3 rounded w-full text-base">
+        <input id="contractLink" placeholder="合同文件链接" class="border p-3 rounded w-full text-base">
+        <textarea id="remark" placeholder="备注" class="border p-3 rounded md:col-span-2 w-full text-base" rows="3"></textarea>
+      </div>
+  </div>
+  <div class="flex justify-end gap-3 mt-5 flex-wrap">
+      <button id="cancelBtn" class="px-6 py-3 bg-gray-400 text-white rounded hover:bg-gray-500 transition text-base font-medium min-touch-target">取消</button>
+      <button id="saveBtn" class="px-6 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">保存</button>
+  </div>
+</div>
+</div>
+
+<!-- 弹窗: 团队详情 -->
+<div id="detailModal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 overflow-auto p-3">
+<div class="bg-white w-full max-w-3xl p-5 md:p-6 rounded shadow max-h-[90vh] flex flex-col">
+<h2 class="text-xl font-bold mb-4">团队详情</h2>
+<div id="detailContent" class="flex-1 overflow-auto space-y-3 text-base pr-1"></div>
+<div class="flex justify-end gap-3 mt-5 flex-wrap">
+    <button id="closeDetailBtn" class="px-6 py-3 bg-gray-600 text-white rounded hover:bg-gray-700 transition text-base font-medium min-touch-target">关闭</button>
+</div>
+</div>
+</div>
+
+<script>
+// 安全读取 localStorage，避免 JSON.parse(null) 报错
+let teams = JSON.parse(localStorage.getItem("teams") || "[]");
+let editingIndex = -1;
+let detailIndex = -1;
+let searchTimeout = null;
+
+function saveToStorage(){ localStorage.setItem("teams", JSON.stringify(teams)); }
+
+function render(searchQuery = ''){
+    const table = document.getElementById("teamTable");
+    const cardList = document.getElementById("teamCardList");
+    
+    let filteredTeams = teams;
+    if (searchQuery.trim() !== '') {
+        const query = searchQuery.toLowerCase();
+        filteredTeams = teams.filter(team => 
+            (team.name && team.name.toLowerCase().includes(query)) ||
+            (team.contactName && team.contactName.toLowerCase().includes(query)) ||
+            (team.service && team.service.toLowerCase().includes(query)) ||
+            (team.language && team.language.toLowerCase().includes(query)) ||
+            (team.contact && team.contact.includes(query)) ||
+            (team.remark && team.remark.toLowerCase().includes(query))
+        );
+    }
+    
+    if(filteredTeams.length === 0){
+        const emptyMsg = searchQuery.trim() ? `没有找到匹配"${escapeHtml(searchQuery)}"的团队` : '暂无团队数据';
+        const addButton = `<button id="addTeamEmptyBtn" class="px-5 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-base font-medium min-touch-target">+ 新增团队</button>`;
+        table.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-gray-500">${emptyMsg}</td></tr>`;
+        cardList.innerHTML = `<div class="bg-white p-6 rounded shadow text-center"><p class="text-gray-500 mb-4">${emptyMsg}</p>${addButton}</div>`;
+        return;
+    }
+    
+    table.innerHTML = "";
+    cardList.innerHTML = "";
+    
+    filteredTeams.forEach((t, index)=>{
+        const originalIndex = teams.findIndex(team => team === t);
+        let statusColor = t.status==="可接单"?"text-green-600":t.status==="忙碌中"?"text-yellow-600":"text-gray-500";
+        
+        // PC表格
+        table.innerHTML += `<tr class="border-t text-sm"><td class="p-3 font-semibold">${escapeHtml(t.name)}</td><td class="p-3 ${statusColor}">${escapeHtml(t.status)}</td><td class="p-3">¥${escapeHtml(t.totalAmount)}</td><td class="p-3">${escapeHtml(t.clientCount)}</td><td class="p-3 space-x-2"><button class="detail-btn text-blue-600 hover:underline" data-index="${originalIndex}">详情</button><button class="edit-btn text-green-600 hover:underline" data-index="${originalIndex}">编辑</button><button class="delete-btn text-red-600 hover:underline" data-index="${originalIndex}">删除</button></td></tr>`;
+        
+        // 移动卡片
+        cardList.innerHTML += `<div class="bg-white p-4 rounded shadow flex flex-col space-y-3"><div class="flex justify-between items-center"><h3 class="font-semibold text-lg">${escapeHtml(t.name)}</h3><span class="${statusColor} text-base px-2 py-1 rounded-full bg-gray-100">${escapeHtml(t.status)}</span></div><div class="text-base text-gray-700 grid grid-cols-2 gap-2"><div><span class="text-gray-500">联系人:</span> ${escapeHtml(t.contactName || '未设置')}</div><div><span class="text-gray-500">服务:</span> ${escapeHtml(t.service || '未设置')}</div><div><span class="text-gray-500">合作次数:</span> ${escapeHtml(t.clientCount)}</div><div><span class="text-gray-500">总金额:</span> ¥${escapeHtml(t.totalAmount)}</div></div><div class="flex gap-2 mt-1"><button class="detail-btn bg-blue-50 text-blue-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">详情</button><button class="edit-btn bg-green-50 text-green-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">编辑</button><button class="delete-btn bg-red-50 text-red-700 text-base hover:underline flex-1 py-3 rounded min-touch-target" data-index="${originalIndex}">删除</button></div></div>`;
+    });
+}
+
+function escapeHtml(text) {
+    if (text === null || text === undefined) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+function openModal(index){
+    editingIndex = index === null ? -1 : index;
+    document.getElementById("modalTitle").textContent = editingIndex === -1 ? "新增团队档案" : "编辑团队档案";
+    const t = editingIndex === -1 ? {} : teams[editingIndex];
+    document.getElementById("name").value = t.name || '';
+    document.getElementById("contactName").value = t.contactName || '';
+    document.getElementById("contact").value = t.contact || '';
+    document.getElementById("service").value = t.service || '';
+    document.getElementById("language").value = t.language || '';
+    document.getElementById("status").value = t.status || '可接单';
+    document.getElementById("clientCount").value = t.clientCount || '';
+    document.getElementById("totalAmount").value = t.totalAmount || '';
+    document.getElementById("profit").value = t.profit || '';
+    document.getElementById("contractLink").value = t.contractLink || '';
+    document.getElementById("remark").value = t.remark || '';
+    document.getElementById("teamModal").classList.remove("hidden");
+}
+function closeModal(){ document.getElementById("teamModal").classList.add("hidden"); editingIndex = -1; }
+
+function saveTeam(){
+    const name = document.getElementById("name").value.trim();
+    if(!name) { alert("团队名称不能为空！"); return; }
+    const team = {
+        name, contactName: document.getElementById("contactName").value.trim(),
+        contact: document.getElementById("contact").value.trim(),
+        service: document.getElementById("service").value.trim(),
+        language: document.getElementById("language").value.trim(),
+        status: document.getElementById("status").value,
+        clientCount: Math.max(0, parseInt(document.getElementById("clientCount").value) || 0),
+        totalAmount: Math.max(0, parseFloat(document.getElementById("totalAmount").value) || 0),
+        profit: Math.max(0, parseFloat(document.getElementById("profit").value) || 0),
+        contractLink: document.getElementById("contractLink").value.trim(),
+        remark: document.getElementById("remark").value.trim()
+    };
+    if(editingIndex === -1) teams.push(team);
+    else teams[editingIndex] = team;
+    saveToStorage();
+    render(document.getElementById("searchInput").value);
+    closeModal();
+}
+
+function editTeam(index){ openModal(index); }
+function deleteTeam(index){ 
+    if(index === undefined || index < 0 || index >= teams.length) return;
+    if(confirm("确定要删除这个团队吗？")){
+        teams.splice(index,1); 
+        saveToStorage(); 
+        render(document.getElementById("searchInput").value); 
+    }
+}
+
+function viewDetail(index){
+    detailIndex = index;
+    const t = teams[index];
+    const detailContent = document.getElementById("detailContent");
+    detailContent.innerHTML = '';
+    const fields = [
+        {label:'团队名称',value:escapeHtml(t.name)},
+        {label:'联系人',value:escapeHtml(t.contactName||'未设置')},
+        {label:'联系方式',value:escapeHtml(t.contact||'未设置')},
+        {label:'服务类型',value:escapeHtml(t.service||'未设置')},
+        {label:'团队语言',value:escapeHtml(t.language||'未设置')},
+        {label:'可用状态',value:escapeHtml(t.status)},
+        {label:'合作次数',value:escapeHtml(t.clientCount)},
+        {label:'所有项目总金额',value:'¥'+escapeHtml(t.totalAmount)},
+        {label:'总生产利润',value:'¥'+escapeHtml(t.profit)},
+        {label:'合同文件',value:t.contractLink?`<a href="${escapeHtml(t.contractLink)}" target="_blank" class="text-blue-600 underline">查看合同</a>`:'无'},
+        {label:'备注',value:escapeHtml(t.remark||'无')}
+    ];
+    fields.forEach(f=>{ const p=document.createElement('p'); p.innerHTML=`<strong>${f.label}：</strong>${f.value}`; detailContent.appendChild(p); });
+    document.getElementById("detailModal").classList.remove("hidden");
+}
+function closeDetail(){ document.getElementById("detailModal").classList.add("hidden"); detailIndex = -1; }
+
+// 初始化渲染
+render();
+
+// 侧边栏与抽屉事件 (略，保持原样)
+document.getElementById("toggleSidebar")?.addEventListener("click", ()=>{
+    const s=document.getElementById("sidebar");
+    if(s.classList.contains("w-64")){
+        s.classList.replace("w-64","w-16");
+        document.getElementById("toggleSidebar").innerHTML="&raquo;";
+        s.querySelectorAll('nav a').forEach(l=>l.style.opacity='0');
+    }else{
+        s.classList.replace("w-16","w-64");
+        document.getElementById("toggleSidebar").innerHTML="&laquo;";
+        s.querySelectorAll('nav a').forEach(l=>l.style.opacity='1');
+    }
+});
+
+const mobileDrawer=document.getElementById("mobileDrawer");
+document.getElementById("openDrawer")?.addEventListener("click",()=>mobileDrawer.classList.remove("-translate-x-full"));
+document.getElementById("closeDrawer")?.addEventListener("click",()=>mobileDrawer.classList.add("-translate-x-full"));
+document.getElementById("drawerBackdrop")?.addEventListener("click",()=>mobileDrawer.classList.add("-translate-x-full"));
+
+// ESC键关闭
+document.addEventListener('keydown', function(e) {
+    if(e.key === 'Escape') {
+        if(!document.getElementById("teamModal").classList.contains("hidden")) closeModal();
+        if(!document.getElementById("detailModal").classList.contains("hidden")) closeDetail();
+        if(!mobileDrawer.classList.contains("-translate-x-full")) mobileDrawer.classList.add("-translate-x-full");
+        document.getElementById("searchResults").classList.add("hidden");
+    }
+});
+
+// 点击弹窗外部关闭
+document.getElementById("teamModal")?.addEventListener("click", e => { if(e.target === e.currentTarget) closeModal(); });
+document.getElementById("detailModal")?.addEventListener("click", e => { if(e.target === e.currentTarget) closeDetail(); });
+
+// ========== 修复核心：事件委托（防止因文本节点报错） ==========
+document.addEventListener('click', function(e) {
+    // 获取真实元素节点：如果目标是文本节点，取其父元素
+    const targetElement = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    if (!targetElement) return;
+
+    // 详情按钮
+    const detailBtn = targetElement.closest('.detail-btn');
+    if (detailBtn) {
+        const index = detailBtn.getAttribute('data-index');
+        if (index !== null) viewDetail(parseInt(index));
+        return;
+    }
+
+    // 编辑按钮
+    const editBtn = targetElement.closest('.edit-btn');
+    if (editBtn) {
+        const index = editBtn.getAttribute('data-index');
+        if (index !== null) editTeam(parseInt(index));
+        return;
+    }
+
+    // 删除按钮
+    const deleteBtn = targetElement.closest('.delete-btn');
+    if (deleteBtn) {
+        const index = deleteBtn.getAttribute('data-index');
+        if (index !== null) deleteTeam(parseInt(index));
+        return;
+    }
+});
+
+// 新增团队按钮
+document.getElementById('addTeamBtn')?.addEventListener('click', () => openModal(null));
+// 空状态按钮
+document.addEventListener('click', e => { if(e.target.id === 'addTeamEmptyBtn') openModal(null); });
+
+// 弹窗按钮
+document.getElementById('cancelBtn')?.addEventListener('click', closeModal);
+document.getElementById('saveBtn')?.addEventListener('click', saveTeam);
+document.getElementById('closeDetailBtn')?.addEventListener('click', closeDetail);
+
+// 搜索功能
+const searchInput = document.getElementById('searchInput');
+const searchResults = document.getElementById('searchResults');
+searchInput?.addEventListener('input', function() {
+    const query = this.value.trim();
+    if(searchTimeout) clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => {
+        if(query === ''){ searchResults.classList.add('hidden'); render(''); }
+        else { render(query); showSearchSuggestions(query); }
+    }, 300);
+});
+document.addEventListener('click', e => {
+    if(!searchInput?.contains(e.target) && !searchResults?.contains(e.target)) searchResults?.classList.add('hidden');
+});
+
+function showSearchSuggestions(query) {
+    if(query.trim() === '' || !teams.length) { searchResults?.classList.add('hidden'); return; }
+    const lowerQuery = query.toLowerCase();
+    const suggestions = [];
+    teams.forEach(team => {
+        if(team.name?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.name, type:'团队名称'});
+        if(team.contactName?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.contactName, type:'联系人'});
+        if(team.service?.toLowerCase().includes(lowerQuery)) suggestions.push({text:team.service, type:'服务类型'});
+    });
+    const unique = suggestions.filter((s,i,a)=>i===a.findIndex(t=>t.text===s.text&&t.type===s.type)).slice(0,5);
+    if(!unique.length){ searchResults.classList.add('hidden'); return; }
+    searchResults.innerHTML = unique.map(s=>`<div class="p-4 hover:bg-gray-100 cursor-pointer border-b border-gray-100 text-base" data-suggestion="${escapeHtml(s.text)}"><div class="font-medium">${escapeHtml(s.text)}</div><div class="text-xs text-gray-500">${s.type}</div></div>`).join('');
+    searchResults.querySelectorAll('[data-suggestion]').forEach(el => {
+        el.addEventListener('click', ()=>{
+            searchInput.value = el.getAttribute('data-suggestion');
+            render(el.getAttribute('data-suggestion'));
+            searchResults.classList.add('hidden');
+        });
+    });
+    searchResults.classList.remove('hidden');
+}
+
+// 初始化示例数据
+if (teams.length === 0) {
+    teams = [
+        {name:"前端开发团队",contactName:"张三",contact:"13800138001",service:"前端开发",language:"中文",status:"可接单",clientCount:5,totalAmount:50000,profit:40000,contractLink:"https://example.com/contract1.pdf",remark:"专业前端开发，React技术栈"},
+        {name:"后端服务团队",contactName:"李四",contact:"13800138002",service:"后端开发",language:"英文",status:"忙碌中",clientCount:8,totalAmount:80000,profit:65000,contractLink:"https://example.com/contract2.pdf",remark:"Java/Spring Cloud微服务"},
+        {name:"UI设计团队",contactName:"王五",contact:"13800138003",service:"UI设计",language:"中文",status:"可接单",clientCount:3,totalAmount:30000,profit:25000,contractLink:"",remark:"移动端和Web端UI设计"}
+    ];
+    saveToStorage();
+    render();
+}
+</script>
+</body>
+</html>
